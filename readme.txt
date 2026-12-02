@@ -40,6 +40,10 @@ tends to be very limited.
 
 == Changelog ==
 
+= [1.0.3] 2026-12-02 =
+
+* Loads of changes and updates. It finally works now!
+
 = [1.0.2] 2019-10-30 =
 
 * Made field labels translatable
