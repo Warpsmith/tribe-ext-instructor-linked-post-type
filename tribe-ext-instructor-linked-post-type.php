@@ -2,9 +2,8 @@
 /**
  * Plugin Name:       The Events Calendar Extension: Instructor Linked Post Type
  * Plugin URI:        https://theeventscalendar.com/knowledgebase/linked-post-types/
- * GitHub Plugin URI: https://github.com/mt-support/tribe-ext-instructor-linked-post-type
  * Description:       A boilerplate/starter extension for you to use as-is or fork. Used as-is, an "Instructor" custom post type will be created and linked to The Events Calendar's Events, like Organizers are, and basic output will be added to the Single Event Page. See this plugin file's code comments for forking instructions.
- * Version:           1.0.2
+ * Version:           1.0.3
  * Extension Class:   Tribe__Extension__Instructor_Linked_Post_Type
  * Author:            Modern Tribe, Inc.
  * Author URI:        http://m.tri.be/1971
@@ -118,7 +117,7 @@ if (
 			// Load plugin textdomain
 			load_plugin_textdomain( 'tribe-ext-instructor-linked-post-type', false, basename( dirname( __FILE__ ) ) . '/languages/' );
 
-			add_action( 'init', array( $this, 'register_our_post_type' ) );
+			add_action( 'init', array( $this, 'register_our_post_type' ) ); 
 			add_action( 'init', array( $this, 'link_post_type_to_events' ) );
 			add_action( 'wp_loaded', array( $this, 'set_our_capabilities' ) );
 			add_filter( 'tribe_events_linked_post_type_args', array( $this, 'filter_linked_post_type_args' ), 10, 2 );
@@ -133,19 +132,18 @@ if (
 
 			add_action( 'wp_head', array( $this, 'single_events_custom_css' ) );
 
-			add_filter( 'parse_query', array( $this, 'set_post_type_in_parse_query' ) );
-			add_filter( 'tribe_query_is_event_query', array( $this, 'set_event_query_for_this_single_post' ) );
-			add_filter( 'tribe_events_template_paths', array( $this, 'template_paths' ) );
-			add_filter( 'tribe_events_current_view_template', array( $this, 'set_current_view_template' ) );
+			// Use WordPress's native singular template rather than legacy TEC views.
+			add_filter( 'template_include', array( $this, 'instructor_profile_template' ), 99 );
+			add_action( 'wp_enqueue_scripts', array( $this, 'instructor_profile_styles' ) );
 
 			add_filter( 'tribe_events_linked_post_type_meta_key', array( $this, 'filter_linked_post_type_meta_key' ), 10, 2 );
 
 			// Single Instructor page: Handling the No Events Found situation.
 			// We followed how the Tribe__Events__Template_Factory class does it.
 			// cleanup after view (reset query, etc)
-			add_action( 'tribe_events_after_view', array( $this, 'shutdown_view' ) );
+
 			// set notices
-			add_action( 'tribe_events_before_view', array( $this, 'set_notices' ), 15 );
+
 
 			/**
 			 * TODO: Leave this as-is or choose a different action hook.
@@ -172,6 +170,55 @@ if (
 		/**
 		 * Check required plugins after all Tribe plugins have loaded.
 		 */
+		public function instructor_profile_template( $template ) {
+			if ( is_singular( self::POST_TYPE_KEY ) && ! is_embed() ) {
+				return plugin_dir_path( __FILE__ ) . 'src/views/instructor-profile.php';
+			}
+			return $template;
+		}
+
+		public function instructor_profile_styles() {
+			if ( is_singular( self::POST_TYPE_KEY ) ) {
+				$css_path = plugin_dir_path( __FILE__ ) . 'src/views/instructor-profile.css';
+				wp_enqueue_style(
+    'tribe-instructor-profile',
+    plugins_url( 'src/views/instructor-profile.css', __FILE__ ),
+    array(),
+    file_exists( $css_path ) ? filemtime( $css_path ) : '1.0.3'
+);
+		}
+		}
+
+		public function profile_contact_fields( $id ) {
+			$fields = array();
+			foreach ( $this->get_custom_field_labels() as $label ) {
+				$key = $this->get_a_custom_field_key_from_label( $label );
+				$value = get_post_meta( $id, $key, true );
+				if ( ! is_string( $value ) || trim( $value ) === '' ) continue;
+				$url = '';
+				if ( $label === esc_html_x( 'Website', 'field label', 'tribe-ext-instructor-linked-post-type' ) ) {
+					$url = esc_url( $value, array( 'http', 'https' ) );
+				} elseif ( $label === esc_html_x( 'Email Address', 'field label', 'tribe-ext-instructor-linked-post-type' ) ) {
+					$email = sanitize_email( $value );
+					if ( $email ) $url = 'mailto:' . $email;
+				} else {
+					$phone = preg_replace( '/[^0-9+]/', '', $value );
+					if ( $phone ) $url = 'tel:' . $phone;
+				}
+				$fields[] = array( 'label' => $label, 'value' => $value, 'url' => $url );
+			}
+			return $fields;
+		}
+
+		public function profile_events( $id ) {
+			if ( ! function_exists( 'tribe_get_events' ) ) return array();
+			return tribe_get_events( array(
+				'eventDisplay' => 'list', 'start_date' => current_time( 'mysql' ),
+				'posts_per_page' => 100, 'post_status' => 'publish',
+				'meta_query' => array( array( 'key' => $this->get_linked_post_type_custom_field_key(), 'value' => absint( $id ) ) ),
+			) );
+		}
+
 		public function detect_filterbar() {
 			if ( Tribe__Dependency::instance()->is_plugin_active( 'Tribe__Events__Filterbar__View' ) ) {
 				$this->add_required_plugin( 'Tribe__Events__Filterbar__View', '4.3.1' );
@@ -1044,7 +1091,7 @@ if (
 					align-content: space-between;
 				}
 				<?php echo $parent_selector; ?> > dl {
-					margin-bottom: 20px;
+					margin-bottom: 0;
 					min-width: 250px;
 					flex: 0 0 20%;
 				}
@@ -1125,8 +1172,10 @@ if (
 		 */
 		public function set_current_view_template( $template ) {
 			if ( is_singular( self::POST_TYPE_KEY ) ) {
-				$template = Tribe__Events__Templates::getTemplateHierarchy( self::POST_TYPE_KEY . '/single' );
+				$template = Tribe__Events__Templates::getTemplateHierarchy( self::POST_TYPE_KEY . '/single.php' ); //Tom add php
+				//$template = Tribe__Events__Templates::getTemplateHierarchy( self::POST_TYPE_KEY  ). '/single.php'; //Tom move outside parantes
 			}
+			//echo  $template;
 
 			return $template;
 		}
@@ -1270,3 +1319,4 @@ if (
 		}
 	} // end class
 } // end if class_exists check
+
